@@ -1,0 +1,51 @@
+# Secrets & Environment Files (NEVER commit!)
+.env
+.env.*
+!.env.example
+python/.env
+python/.env.*
+!python/.env.example
+*.token
+server.token
+
+# Local Findings / Exported Reports
+findings.jsonl
+*.jsonl
+burpai-report-*
+burpai-inventory-*
+*.sarif
+
+# Java / Maven Build Artifacts
+target/
+*.class
+*.jar
+*.war
+*.ear
+hs_err_pid*
+replay_pid*
+
+# Legacy / Archive Files
+BurpAI-Pro-Full.zip
+BurpAI-Pro-Panduan.pdf
+
+# Python Caches & Virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# IDE & OS Files
+.idea/
+.vscode/
+*.iml
+*.swp
+.DS_Store
+Thumbs.db
