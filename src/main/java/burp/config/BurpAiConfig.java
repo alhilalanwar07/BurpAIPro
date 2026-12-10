@@ -49,6 +49,7 @@ public final class BurpAiConfig {
     private static final String PREF_BURP_PROXY_URL = "burpai.burpProxyUrl";
     private static final String PREF_OHBROW_START_URL = "burpai.ohbrowStartUrl";
     private static final String PREF_OHBROW_DEVICE = "burpai.ohbrowDevice";
+    private static final String PREF_OHBROW_STRICT_TLS = "burpai.ohbrowStrictTls";
 
     private volatile String serverUrl = DEFAULT_SERVER_URL;
     private volatile String serverToken = "";
@@ -70,6 +71,7 @@ public final class BurpAiConfig {
     private volatile String burpProxyUrl = "http://127.0.0.1:8080";
     private volatile String ohbrowStartUrl = "http://127.0.0.1:8088";
     private volatile String ohbrowDevice = "desktop";
+    private volatile boolean ohbrowStrictTls = true; // Default ON (--burp-strict: Strict TLS + DoH untuk Bug Bounty)
 
     public static Path defaultServerTokenPath() {
         return Path.of(System.getProperty("user.home"), ".burpai-pro", "server.token");
@@ -185,6 +187,11 @@ public final class BurpAiConfig {
             if (savedOhbrowDevice != null && !savedOhbrowDevice.isBlank()) {
                 this.ohbrowDevice = savedOhbrowDevice.trim();
             }
+
+            String savedOhbrowStrict = prefs.getString(PREF_OHBROW_STRICT_TLS);
+            if (savedOhbrowStrict != null) {
+                this.ohbrowStrictTls = Boolean.parseBoolean(savedOhbrowStrict);
+            }
         }
 
         ensureServerTokenInitialized(prefs);
@@ -253,6 +260,7 @@ public final class BurpAiConfig {
         prefs.setString(PREF_BURP_PROXY_URL, burpProxyUrl);
         prefs.setString(PREF_OHBROW_START_URL, ohbrowStartUrl);
         prefs.setString(PREF_OHBROW_DEVICE, ohbrowDevice);
+        prefs.setString(PREF_OHBROW_STRICT_TLS, String.valueOf(ohbrowStrictTls));
     }
 
     public static String normalizeServerUrl(String url) {
@@ -320,4 +328,6 @@ public final class BurpAiConfig {
     public void setOhbrowDevice(String ohbrowDevice) {
         if (ohbrowDevice != null && !ohbrowDevice.isBlank()) this.ohbrowDevice = ohbrowDevice.trim();
     }
+    public boolean isOhbrowStrictTls() { return ohbrowStrictTls; }
+    public void setOhbrowStrictTls(boolean ohbrowStrictTls) { this.ohbrowStrictTls = ohbrowStrictTls; }
 }

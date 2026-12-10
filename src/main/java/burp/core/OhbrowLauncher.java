@@ -137,14 +137,26 @@ public final class OhbrowLauncher {
             String deviceMode,
             String startUrl
     ) {
+        return buildCommand(executable, proxyUrl, profileId, deviceMode, startUrl, false);
+    }
+
+    public static List<String> buildCommand(
+            Path executable,
+            String proxyUrl,
+            String profileId,
+            String deviceMode,
+            String startUrl,
+            boolean strictTls
+    ) {
         String safeProxy = normalizeProxyUrl(proxyUrl);
         String safeProfile = sanitizeProfileId(profileId);
         String safeDevice = normalizeDevice(deviceMode);
         String safeUrl = normalizeStartUrl(startUrl);
+        String burpFlag = strictTls ? "--burp-strict=" : "--burp=";
 
         List<String> cmd = new ArrayList<>(6);
         cmd.add(executable.toAbsolutePath().normalize().toString());
-        cmd.add("--burp=" + safeProxy);
+        cmd.add(burpFlag + safeProxy);
         cmd.add("--profile=" + safeProfile);
         cmd.add("--device=" + safeDevice);
         cmd.add(safeUrl);
@@ -157,6 +169,16 @@ public final class OhbrowLauncher {
             String deviceMode,
             String startUrl
     ) {
+        return launch(configuredExePath, proxyUrl, deviceMode, startUrl, false);
+    }
+
+    public static LaunchOutcome launch(
+            String configuredExePath,
+            String proxyUrl,
+            String deviceMode,
+            String startUrl,
+            boolean strictTls
+    ) {
         Path exe = resolveExecutable(configuredExePath);
         if (exe == null) {
             return new LaunchOutcome(
@@ -167,7 +189,8 @@ public final class OhbrowLauncher {
             );
         }
 
-        List<String> cmd = buildCommand(exe, proxyUrl, DEFAULT_PROFILE, deviceMode, startUrl);
+        List<String> cmd = buildCommand(exe, proxyUrl, DEFAULT_PROFILE, deviceMode, startUrl, strictTls);
+        String modeLabel = strictTls ? "--burp-strict" : "--burp";
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             if (exe.getParent() != null) {
@@ -176,7 +199,7 @@ public final class OhbrowLauncher {
             pb.start();
             return new LaunchOutcome(
                     true,
-                    "ohbrow diluncurkan dengan --burp=" + normalizeProxyUrl(proxyUrl)
+                    "ohbrow diluncurkan dengan " + modeLabel + "=" + normalizeProxyUrl(proxyUrl)
                             + " (profile=" + DEFAULT_PROFILE + ", device=" + normalizeDevice(deviceMode) + ").",
                     exe,
                     cmd

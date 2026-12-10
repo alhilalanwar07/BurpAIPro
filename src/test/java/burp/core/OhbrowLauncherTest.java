@@ -29,6 +29,17 @@ class OhbrowLauncherTest {
         assertEquals("--profile=burp_lab", cmd.get(2));
         assertEquals("--device=desktop", cmd.get(3));
         assertEquals("http://127.0.0.1:8088", cmd.get(4));
+
+        List<String> strictCmd = OhbrowLauncher.buildCommand(
+                fakeExe,
+                "http://127.0.0.1:8080",
+                "burp_lab",
+                "desktop",
+                "https://target.authorized.lab",
+                true
+        );
+        assertEquals("--burp-strict=http://127.0.0.1:8080", strictCmd.get(1));
+        assertEquals("https://target.authorized.lab", strictCmd.get(4));
     }
 
     @Test

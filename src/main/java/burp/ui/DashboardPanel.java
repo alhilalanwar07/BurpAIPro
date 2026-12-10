@@ -98,7 +98,7 @@ public final class DashboardPanel extends JPanel {
         titleBox.add(statusBanner);
 
         launchOhbrowBtn = new JButton("Launch ohbrow (Burp)");
-        launchOhbrowBtn.setToolTipText("Luncurkan browser ohbrow tersambung ke Burp Proxy (--burp)");
+        launchOhbrowBtn.setToolTipText("Luncurkan browser ohbrow tersambung ke Burp Proxy (--burp-strict / --burp sesuai Settings)");
         launchOhbrowBtn.addActionListener(e -> launchOhbrowFromDashboard());
 
         refreshBtn = new JButton("Refresh Metrics & /health");
@@ -341,7 +341,8 @@ public final class DashboardPanel extends JPanel {
                     config.getOhbrowExePath(),
                     config.getBurpProxyUrl(),
                     config.getOhbrowDevice(),
-                    config.getOhbrowStartUrl()
+                    config.getOhbrowStartUrl(),
+                    config.isOhbrowStrictTls()
             );
             SwingUtilities.invokeLater(() -> {
                 launchOhbrowBtn.setEnabled(true);

@@ -75,6 +75,7 @@ public final class SettingsPanel extends JPanel {
     private final JTextField burpProxyField;
     private final JTextField ohbrowStartUrlField;
     private final JComboBox<String> ohbrowDeviceCombo;
+    private final JCheckBox ohbrowStrictTlsCheck;
     private final JButton saveBtn;
     private final JButton testBtn;
     private final JButton launchOhbrowBtn;
@@ -266,7 +267,14 @@ public final class SettingsPanel extends JPanel {
         ohbrowOpts.add(new JLabel("Device:"));
         ohbrowOpts.add(ohbrowDeviceCombo);
         addFormRow(form, gbc, row++, "ohbrow --burp:", ohbrowOpts,
-                "Flag --burp otomatis aktifkan MITM SSL, profil terisolasi 'burp_lab', DoH=off, dan <-loopback> agar demo_lab (127.0.0.1:8088) masuk Burp Proxy.");
+                "Profil terisolasi 'burp_lab', WebRTC zero-leak, dan <-loopback> agar demo_lab (127.0.0.1:8088) masuk Burp Proxy.");
+
+        ohbrowStrictTlsCheck = new JCheckBox(
+                "Strict TLS + Encrypted DNS / DoH (--burp-strict — disarankan untuk Bug Bounty)",
+                config.isOhbrowStrictTls()
+        );
+        addFormRow(form, gbc, row++, "ohbrow TLS Mode:", ohbrowStrictTlsCheck,
+                "ON = Strict TLS (wajib 1x install burp-cacert.der ke Windows CurrentUser\\Root, tolak sertifikat palsu). OFF = Lab cepat (--burp / ignore-cert).");
 
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
         saveBtn = new JButton("Save Settings");
@@ -466,6 +474,7 @@ public final class SettingsPanel extends JPanel {
         config.setBurpProxyUrl(OhbrowLauncher.normalizeProxyUrl(burpProxyField.getText()));
         config.setOhbrowStartUrl(OhbrowLauncher.normalizeStartUrl(ohbrowStartUrlField.getText()));
         config.setOhbrowDevice(String.valueOf(ohbrowDeviceCombo.getSelectedItem()));
+        config.setOhbrowStrictTls(ohbrowStrictTlsCheck.isSelected());
 
         config.saveToPreferences(api.persistence().preferences());
         serverUrlField.setText(config.getServerUrl());
@@ -516,6 +525,7 @@ public final class SettingsPanel extends JPanel {
         burpProxyField.setText(OhbrowLauncher.DEFAULT_BURP_PROXY);
         ohbrowStartUrlField.setText(OhbrowLauncher.DEFAULT_START_URL);
         ohbrowDeviceCombo.setSelectedItem(OhbrowLauncher.DEFAULT_DEVICE);
+        ohbrowStrictTlsCheck.setSelected(true);
         saveSettings();
         setStatus("Settings dikembalikan ke default NVIDIA NIM (aman & hemat).", new Color(30, 100, 180));
     }
@@ -562,11 +572,13 @@ public final class SettingsPanel extends JPanel {
         String proxyUrl = OhbrowLauncher.normalizeProxyUrl(burpProxyField.getText());
         String startUrl = OhbrowLauncher.normalizeStartUrl(ohbrowStartUrlField.getText());
         String device = String.valueOf(ohbrowDeviceCombo.getSelectedItem());
+        boolean strictTls = ohbrowStrictTlsCheck.isSelected();
+        String flagLabel = strictTls ? "--burp-strict=" : "--burp=";
 
         launchOhbrowBtn.setEnabled(false);
-        setStatus("Meluncurkan ohbrow dengan --burp=" + proxyUrl + "...", new Color(30, 100, 180));
+        setStatus("Meluncurkan ohbrow dengan " + flagLabel + proxyUrl + "...", new Color(30, 100, 180));
         testExecutor.submit(() -> {
-            OhbrowLauncher.LaunchOutcome out = OhbrowLauncher.launch(exePath, proxyUrl, device, startUrl);
+            OhbrowLauncher.LaunchOutcome out = OhbrowLauncher.launch(exePath, proxyUrl, device, startUrl, strictTls);
             SwingUtilities.invokeLater(() -> {
                 launchOhbrowBtn.setEnabled(true);
                 if (out.started()) {
