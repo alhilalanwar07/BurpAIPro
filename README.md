@@ -85,6 +85,20 @@ pytest -v python/
 3. In **Settings**, verify **Server URL** (`http://127.0.0.1:5000`), choose your provider/model, and click **`Test Connection`** (`CONNECTED`).
 4. Right-click any request/response in **Proxy > HTTP history** or **Repeater** → **`BurpAI Pro`**, or browse authorized lab targets passively.
 
+### 5. Local Testing Lab (`demo_lab`) & `ohbrow` Browser Integration
+- **Run the Local Mock Demo Lab (`127.0.0.1:8088`):**
+  ```powershell
+  python -m uvicorn demo_lab.lab_server:app --host 127.0.0.1 --port 8088
+  ```
+  Provides safe in-memory endpoints covering all 14 features including 1-click **VULNERABLE ↔ HARDENED** toggle for testing **#11 Re-Check Fix**.
+- **Launch `ohbrow` Browser Directly from BurpAI Pro (`ohbrow/` submodule):**
+  - Click **`Launch ohbrow (Burp)`** on the **Dashboard** or **Settings** tab (auto-detects `ohbrow/build/Release/ohbrow.exe` or `%LOCALAPPDATA%\Programs\ohbrow\ohbrow.exe`).
+  - Launches `ohbrow` with `--burp=http://127.0.0.1:8080 --profile=burp_lab --device=desktop` (auto-enables MITM SSL mode, disables DoH conflicts, isolates profile cookies, and sets `bypass_list="<-loopback>;ohbrow.internal"` so `127.0.0.1:8088` flows through Burp Proxy automatically).
+  - If cloning fresh with submodules:
+    ```powershell
+    git clone --recurse-submodules https://github.com/alhilalanwar07/BurpAIPro.git
+    ```
+
 ---
 
 ## License & Author

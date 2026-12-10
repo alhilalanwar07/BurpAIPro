@@ -4,12 +4,15 @@ import burp.api.montoya.MontoyaApi;
 import burp.client.AiHttpClient;
 import burp.config.BurpAiConfig;
 import burp.core.AnalysisCache;
+import burp.core.OhbrowLauncher;
 import burp.core.RequestQueueManager;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.awt.datatransfer.StringSelection;
+import java.io.File;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -68,8 +71,13 @@ public final class SettingsPanel extends JPanel {
     private final JCheckBox passiveScannerCheck;
     private final JCheckBox sessionDiagnosticsCheck;
     private final JCheckBox loggingCheck;
+    private final JTextField ohbrowPathField;
+    private final JTextField burpProxyField;
+    private final JTextField ohbrowStartUrlField;
+    private final JComboBox<String> ohbrowDeviceCombo;
     private final JButton saveBtn;
     private final JButton testBtn;
+    private final JButton launchOhbrowBtn;
     private final JButton copyTokenBtn;
     private final JButton clearQueueBtn;
     private final JButton clearCacheBtn;
@@ -227,9 +235,43 @@ public final class SettingsPanel extends JPanel {
         addFormRow(form, gbc, row++, "Extension Log:", loggingCheck,
                 "Error kritis tetap dicatat di Extensions > Errors agar mudah debugging.");
 
+        ohbrowPathField = new JTextField(config.getOhbrowExePath(), 32);
+        JButton browseOhbrowBtn = new JButton("Browse...");
+        browseOhbrowBtn.addActionListener(e -> {
+            JFileChooser fc = new JFileChooser();
+            fc.setDialogTitle("Pilih ohbrow.exe");
+            fc.setFileFilter(new FileNameExtensionFilter("Executable (*.exe)", "exe"));
+            if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+                File f = fc.getSelectedFile();
+                if (f != null) {
+                    ohbrowPathField.setText(f.getAbsolutePath());
+                }
+            }
+        });
+        JPanel ohbrowPathPanel = new JPanel(new BorderLayout(6, 0));
+        ohbrowPathPanel.add(ohbrowPathField, BorderLayout.CENTER);
+        ohbrowPathPanel.add(browseOhbrowBtn, BorderLayout.EAST);
+        addFormRow(form, gbc, row++, "ohbrow.exe Path:", ohbrowPathPanel,
+                "Kosongkan untuk auto-detect (submodule ohbrow/build/Release/ohbrow.exe atau %LOCALAPPDATA%\\Programs\\ohbrow).");
+
+        burpProxyField = new JTextField(config.getBurpProxyUrl(), 18);
+        ohbrowStartUrlField = new JTextField(config.getOhbrowStartUrl(), 22);
+        ohbrowDeviceCombo = new JComboBox<>(new String[]{"desktop", "android", "iphone"});
+        ohbrowDeviceCombo.setSelectedItem(OhbrowLauncher.normalizeDevice(config.getOhbrowDevice()));
+        JPanel ohbrowOpts = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        ohbrowOpts.add(new JLabel("Proxy:"));
+        ohbrowOpts.add(burpProxyField);
+        ohbrowOpts.add(new JLabel("Start URL:"));
+        ohbrowOpts.add(ohbrowStartUrlField);
+        ohbrowOpts.add(new JLabel("Device:"));
+        ohbrowOpts.add(ohbrowDeviceCombo);
+        addFormRow(form, gbc, row++, "ohbrow --burp:", ohbrowOpts,
+                "Flag --burp otomatis aktifkan MITM SSL, profil terisolasi 'burp_lab', DoH=off, dan <-loopback> agar demo_lab (127.0.0.1:8088) masuk Burp Proxy.");
+
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
         saveBtn = new JButton("Save Settings");
         testBtn = new JButton("Test Connection");
+        launchOhbrowBtn = new JButton("Launch ohbrow (Burp)");
         copyTokenBtn = new JButton("Copy Server Token");
         clearQueueBtn = new JButton("Clear Queue");
         clearCacheBtn = new JButton("Clear Cache");
@@ -237,6 +279,7 @@ public final class SettingsPanel extends JPanel {
 
         btnPanel.add(saveBtn);
         btnPanel.add(testBtn);
+        btnPanel.add(launchOhbrowBtn);
         btnPanel.add(copyTokenBtn);
         btnPanel.add(clearQueueBtn);
         btnPanel.add(clearCacheBtn);
@@ -297,6 +340,7 @@ public final class SettingsPanel extends JPanel {
 
         saveBtn.addActionListener(e -> saveSettings());
         testBtn.addActionListener(e -> runConnectionTestAsync());
+        launchOhbrowBtn.addActionListener(e -> launchOhbrowAsync());
         copyTokenBtn.addActionListener(e -> {
             String tok = config.getServerToken();
             if (tok != null && !tok.isBlank()) {
@@ -418,10 +462,16 @@ public final class SettingsPanel extends JPanel {
         config.setPassiveScannerEnabled(passiveScannerCheck.isSelected());
         config.setSessionDiagnosticsEnabled(sessionDiagnosticsCheck.isSelected());
         config.setLoggingEnabled(loggingCheck.isSelected());
+        config.setOhbrowExePath(ohbrowPathField.getText());
+        config.setBurpProxyUrl(OhbrowLauncher.normalizeProxyUrl(burpProxyField.getText()));
+        config.setOhbrowStartUrl(OhbrowLauncher.normalizeStartUrl(ohbrowStartUrlField.getText()));
+        config.setOhbrowDevice(String.valueOf(ohbrowDeviceCombo.getSelectedItem()));
 
         config.saveToPreferences(api.persistence().preferences());
         serverUrlField.setText(config.getServerUrl());
         customBaseUrlField.setText(resolveDisplayedBaseUrl(config.getMode()));
+        burpProxyField.setText(config.getBurpProxyUrl());
+        ohbrowStartUrlField.setText(config.getOhbrowStartUrl());
 
         String thinkingInfo = BurpAiConfig.MODE_NVIDIA.equals(config.getMode())
                 ? " | Thinking: " + (config.isNvidiaThinkingEnabled() ? "ON" : "OFF")
@@ -462,6 +512,10 @@ public final class SettingsPanel extends JPanel {
         passiveScannerCheck.setSelected(true);
         sessionDiagnosticsCheck.setSelected(true);
         loggingCheck.setSelected(true);
+        ohbrowPathField.setText("");
+        burpProxyField.setText(OhbrowLauncher.DEFAULT_BURP_PROXY);
+        ohbrowStartUrlField.setText(OhbrowLauncher.DEFAULT_START_URL);
+        ohbrowDeviceCombo.setSelectedItem(OhbrowLauncher.DEFAULT_DEVICE);
         saveSettings();
         setStatus("Settings dikembalikan ke default NVIDIA NIM (aman & hemat).", new Color(30, 100, 180));
     }
@@ -498,6 +552,31 @@ public final class SettingsPanel extends JPanel {
                 } else {
                     setStatus("FAILED — " + result.errorMessage(), new Color(190, 40, 40));
                     api.logging().logToError("[BurpAI Pro] Test Connection gagal: " + result.errorMessage());
+                }
+            });
+        });
+    }
+
+    private void launchOhbrowAsync() {
+        String exePath = ohbrowPathField.getText().trim();
+        String proxyUrl = OhbrowLauncher.normalizeProxyUrl(burpProxyField.getText());
+        String startUrl = OhbrowLauncher.normalizeStartUrl(ohbrowStartUrlField.getText());
+        String device = String.valueOf(ohbrowDeviceCombo.getSelectedItem());
+
+        launchOhbrowBtn.setEnabled(false);
+        setStatus("Meluncurkan ohbrow dengan --burp=" + proxyUrl + "...", new Color(30, 100, 180));
+        testExecutor.submit(() -> {
+            OhbrowLauncher.LaunchOutcome out = OhbrowLauncher.launch(exePath, proxyUrl, device, startUrl);
+            SwingUtilities.invokeLater(() -> {
+                launchOhbrowBtn.setEnabled(true);
+                if (out.started()) {
+                    setStatus(out.message() + " [" + out.resolvedExecutable() + "]", new Color(0, 135, 65));
+                    if (config.isLoggingEnabled()) {
+                        api.logging().logToOutput("[BurpAI Pro] " + out.message() + " (" + out.resolvedExecutable() + ")");
+                    }
+                } else {
+                    setStatus("FAILED — " + out.message(), new Color(190, 40, 40));
+                    JOptionPane.showMessageDialog(this, out.message(), "Launch ohbrow Gagal", JOptionPane.WARNING_MESSAGE);
                 }
             });
         });

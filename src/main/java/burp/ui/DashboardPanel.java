@@ -5,6 +5,7 @@ import burp.config.BurpAiConfig;
 import burp.core.AnalysisCache;
 import burp.core.ApiSurfaceExtractor;
 import burp.core.DashboardMetrics;
+import burp.core.OhbrowLauncher;
 import burp.core.RequestQueueManager;
 import burp.model.FindingRecord;
 import burp.model.FindingStore;
@@ -59,6 +60,7 @@ public final class DashboardPanel extends JPanel {
     private final CategoryChartPanel categoryChart;
     private final HostTableModel hostTableModel;
     private final JLabel statusBanner;
+    private final JButton launchOhbrowBtn;
     private final JButton refreshBtn;
     private final Timer refreshCoalesceTimer;
 
@@ -95,12 +97,17 @@ public final class DashboardPanel extends JPanel {
         titleBox.add(title);
         titleBox.add(statusBanner);
 
+        launchOhbrowBtn = new JButton("Launch ohbrow (Burp)");
+        launchOhbrowBtn.setToolTipText("Luncurkan browser ohbrow tersambung ke Burp Proxy (--burp)");
+        launchOhbrowBtn.addActionListener(e -> launchOhbrowFromDashboard());
+
         refreshBtn = new JButton("Refresh Metrics & /health");
         refreshBtn.addActionListener(e -> {
             refreshMetrics();
             pollServerHealthAsync();
         });
         JPanel rightCtrl = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
+        rightCtrl.add(launchOhbrowBtn);
         rightCtrl.add(refreshBtn);
 
         headerBar.add(titleBox, BorderLayout.CENTER);
@@ -325,6 +332,29 @@ public final class DashboardPanel extends JPanel {
         dialog.setSize(920, 560);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
+    }
+
+    private void launchOhbrowFromDashboard() {
+        launchOhbrowBtn.setEnabled(false);
+        executor.submit(() -> {
+            OhbrowLauncher.LaunchOutcome out = OhbrowLauncher.launch(
+                    config.getOhbrowExePath(),
+                    config.getBurpProxyUrl(),
+                    config.getOhbrowDevice(),
+                    config.getOhbrowStartUrl()
+            );
+            SwingUtilities.invokeLater(() -> {
+                launchOhbrowBtn.setEnabled(true);
+                if (!out.started()) {
+                    JOptionPane.showMessageDialog(
+                            this,
+                            out.message(),
+                            "Launch ohbrow Gagal",
+                            JOptionPane.WARNING_MESSAGE
+                    );
+                }
+            });
+        });
     }
 
     public void updateServerHealth(AiHttpClient.HealthInfo health) {

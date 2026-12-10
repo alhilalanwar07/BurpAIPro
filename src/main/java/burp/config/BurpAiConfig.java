@@ -45,6 +45,10 @@ public final class BurpAiConfig {
     private static final String PREF_MIN_CONFIDENCE = "burpai.minConfidenceThreshold";
     private static final String PREF_PASSIVE_SCANNER = "burpai.passiveScanner";
     private static final String PREF_SESSION_DIAGNOSTICS = "burpai.sessionDiagnostics";
+    private static final String PREF_OHBROW_PATH = "burpai.ohbrowPath";
+    private static final String PREF_BURP_PROXY_URL = "burpai.burpProxyUrl";
+    private static final String PREF_OHBROW_START_URL = "burpai.ohbrowStartUrl";
+    private static final String PREF_OHBROW_DEVICE = "burpai.ohbrowDevice";
 
     private volatile String serverUrl = DEFAULT_SERVER_URL;
     private volatile String serverToken = "";
@@ -62,6 +66,10 @@ public final class BurpAiConfig {
     private volatile int minConfidenceThreshold = 60; // Default 60% (di bawah 60% -> Info saja)
     private volatile boolean passiveScannerEnabled = true; // Default ON (Burp Pro PassiveScanCheck)
     private volatile boolean sessionDiagnosticsEnabled = true; // Default ON (Local 0ms ASVS V2/V3)
+    private volatile String ohbrowExePath = ""; // Kosong = auto-detect ohbrow.exe
+    private volatile String burpProxyUrl = "http://127.0.0.1:8080";
+    private volatile String ohbrowStartUrl = "http://127.0.0.1:8088";
+    private volatile String ohbrowDevice = "desktop";
 
     public static Path defaultServerTokenPath() {
         return Path.of(System.getProperty("user.home"), ".burpai-pro", "server.token");
@@ -157,6 +165,26 @@ public final class BurpAiConfig {
             if (savedSessionDiag != null) {
                 this.sessionDiagnosticsEnabled = Boolean.parseBoolean(savedSessionDiag);
             }
+
+            String savedOhbrowPath = prefs.getString(PREF_OHBROW_PATH);
+            if (savedOhbrowPath != null) {
+                this.ohbrowExePath = savedOhbrowPath.trim();
+            }
+
+            String savedBurpProxy = prefs.getString(PREF_BURP_PROXY_URL);
+            if (savedBurpProxy != null && !savedBurpProxy.isBlank()) {
+                this.burpProxyUrl = normalizeHttpUrl(savedBurpProxy, "http://127.0.0.1:8080");
+            }
+
+            String savedOhbrowStart = prefs.getString(PREF_OHBROW_START_URL);
+            if (savedOhbrowStart != null && !savedOhbrowStart.isBlank()) {
+                this.ohbrowStartUrl = normalizeHttpUrl(savedOhbrowStart, "http://127.0.0.1:8088");
+            }
+
+            String savedOhbrowDevice = prefs.getString(PREF_OHBROW_DEVICE);
+            if (savedOhbrowDevice != null && !savedOhbrowDevice.isBlank()) {
+                this.ohbrowDevice = savedOhbrowDevice.trim();
+            }
         }
 
         ensureServerTokenInitialized(prefs);
@@ -221,6 +249,10 @@ public final class BurpAiConfig {
         prefs.setString(PREF_MIN_CONFIDENCE, String.valueOf(minConfidenceThreshold));
         prefs.setString(PREF_PASSIVE_SCANNER, String.valueOf(passiveScannerEnabled));
         prefs.setString(PREF_SESSION_DIAGNOSTICS, String.valueOf(sessionDiagnosticsEnabled));
+        prefs.setString(PREF_OHBROW_PATH, ohbrowExePath);
+        prefs.setString(PREF_BURP_PROXY_URL, burpProxyUrl);
+        prefs.setString(PREF_OHBROW_START_URL, ohbrowStartUrl);
+        prefs.setString(PREF_OHBROW_DEVICE, ohbrowDevice);
     }
 
     public static String normalizeServerUrl(String url) {
@@ -278,4 +310,14 @@ public final class BurpAiConfig {
     public void setPassiveScannerEnabled(boolean passiveScannerEnabled) { this.passiveScannerEnabled = passiveScannerEnabled; }
     public boolean isSessionDiagnosticsEnabled() { return sessionDiagnosticsEnabled; }
     public void setSessionDiagnosticsEnabled(boolean sessionDiagnosticsEnabled) { this.sessionDiagnosticsEnabled = sessionDiagnosticsEnabled; }
+    public String getOhbrowExePath() { return ohbrowExePath; }
+    public void setOhbrowExePath(String ohbrowExePath) { this.ohbrowExePath = ohbrowExePath == null ? "" : ohbrowExePath.trim(); }
+    public String getBurpProxyUrl() { return burpProxyUrl; }
+    public void setBurpProxyUrl(String burpProxyUrl) { this.burpProxyUrl = normalizeHttpUrl(burpProxyUrl, "http://127.0.0.1:8080"); }
+    public String getOhbrowStartUrl() { return ohbrowStartUrl; }
+    public void setOhbrowStartUrl(String ohbrowStartUrl) { this.ohbrowStartUrl = normalizeHttpUrl(ohbrowStartUrl, "http://127.0.0.1:8088"); }
+    public String getOhbrowDevice() { return ohbrowDevice; }
+    public void setOhbrowDevice(String ohbrowDevice) {
+        if (ohbrowDevice != null && !ohbrowDevice.isBlank()) this.ohbrowDevice = ohbrowDevice.trim();
+    }
 }
