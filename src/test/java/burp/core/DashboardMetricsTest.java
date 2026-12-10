@@ -88,4 +88,39 @@ class DashboardMetricsTest {
         assertTrue(DashboardMetrics.isDarkBackground(43, 43, 43), "Burp Darcula #2B2B2B must detect as dark");
         assertFalse(DashboardMetrics.isDarkBackground(242, 242, 242), "Burp Light #F2F2F2 must detect as light");
     }
+
+    @Test
+    void drillDownFiltersAndPrimaryTitleCatalogClassificationWorkAccurately() {
+        // Real-world regression: cookie finding whose evidence mentions XSS MUST classify as WEAK_COOKIE_FLAGS, NOT XSS
+        FindingRecord cookieRec = FindingRecord.create(
+                1000L, "GET", "sso.lab", "https://sso.lab/sessions/authorize", "/sessions/authorize",
+                "Medium", 95, 60,
+                "Insecure Cookie Configuration (Missing Secure, SameSite, and HttpOnly Flags)",
+                "XSRF-TOKEN lacks HttpOnly, increasing exposure to XSS theft.",
+                "Add Secure and SameSite flags", "", "", "",
+                "", "", false, "NVIDIA_NIM", "nemotron", 500L, "fp-cookie"
+        );
+        FindingRecord idorRec = FindingRecord.create(
+                2000L, "GET", "api.lab", "https://api.lab/orders/1", "/orders/{n}",
+                "High", 90, 60,
+                "IDOR on Order Endpoint",
+                "Object ID accessible across accounts",
+                "Verify ownership", "", "", "",
+                "", "", false, "NVIDIA_NIM", "nemotron", 600L, "fp-idor"
+        );
+        FindingRecord cleanRec = FindingRecord.create(
+                3000L, "GET", "sso.lab", "https://sso.lab/health", "/health",
+                "CLEAN", 98, 60, "None", "", "", "", "", "",
+                "", "", false, "NVIDIA_NIM", "nemotron", 200L, "fp-clean"
+        );
+
+        assertEquals(VulnCatalog.WEAK_COOKIE_FLAGS, VulnCatalog.classify(cookieRec.vuln(), cookieRec.evidence()));
+
+        List<FindingRecord> all = List.of(cookieRec, idorRec, cleanRec);
+        assertEquals(1, DashboardMetrics.filterByCategory(all, VulnCatalog.WEAK_COOKIE_FLAGS).size());
+        assertEquals(0, DashboardMetrics.filterByCategory(all, VulnCatalog.XSS).size());
+        assertEquals(1, DashboardMetrics.filterByRisk(all, "High").size());
+        assertEquals(1, DashboardMetrics.filterByRisk(all, "CLEAN").size());
+        assertEquals(1, DashboardMetrics.filterByHost(all, "sso.lab").size());
+    }
 }

@@ -131,56 +131,6 @@ public class AiExtension implements BurpExtension, ContextMenuItemsProvider, Htt
 
         SwingUtilities.invokeLater(() -> {
             JTabbedPane tabs = new JTabbedPane();
-            DashboardPanel dash = new DashboardPanel(
-                    config,
-                    findingStore,
-                    analysisCache,
-                    queueManager,
-                    apiSurfaceExtractor,
-                    httpClient,
-                    connectionTestExecutor
-            );
-            this.dashboardPanel = dash;
-            AiHttpClient.HealthInfo initialHealth = this.latestHealth;
-            if (initialHealth != null) {
-                dash.updateServerHealth(initialHealth);
-            }
-
-            SettingsPanel settingsPanel = new SettingsPanel(
-                    api,
-                    config,
-                    httpClient,
-                    queueManager,
-                    analysisCache,
-                    connectionTestExecutor,
-                    () -> {
-                        findingStore.configurePersistence(config.isPersistFindingsEnabled(), projectFindingsPath);
-                        int reEvaluated = findingStore.reEvaluateThreshold(config.getMinConfidenceThreshold());
-                        dash.refreshMetrics();
-                        logInfo("Konfigurasi diperbarui: " + config.getServerUrl()
-                                + " | mode=" + config.getMode()
-                                + " | model=" + config.getModel()
-                                + " | minConf=" + config.getMinConfidenceThreshold() + "%"
-                                + (reEvaluated > 0 ? " (" + reEvaluated + " history re-evaluated)" : "")
-                                + " | cache=" + config.isCacheEnabled()
-                                + " | persist=" + config.isPersistFindingsEnabled()
-                                + " | passiveScanner=" + config.isPassiveScannerEnabled()
-                                + " | autoScan=" + config.isAutoScanEnabled());
-                    },
-                    () -> {
-                        if (passiveIssueDeduplicator != null) {
-                            passiveIssueDeduplicator.clear();
-                        }
-                        if (sessionAuthDetector != null) {
-                            sessionAuthDetector.clear();
-                        }
-                        dash.refreshMetrics();
-                        if (sessionAuthDetector != null) {
-                            sessionAuthDetector.clear();
-                        }
-                        dash.refreshMetrics();
-                    }
-            );
             HistoryPanel historyPanel = new HistoryPanel(
                     findingStore,
                     resolveProjectName(api),
@@ -236,6 +186,72 @@ public class AiExtension implements BurpExtension, ContextMenuItemsProvider, Htt
                             }
                             safeRemediationChecker.runReCheckAsync(req, beforeSanitizedResponse, includeAuthHeaders, onComplete);
                         }
+                    }
+            );
+
+            DashboardPanel dash = new DashboardPanel(
+                    config,
+                    findingStore,
+                    analysisCache,
+                    queueManager,
+                    apiSurfaceExtractor,
+                    httpClient,
+                    connectionTestExecutor,
+                    new DashboardPanel.HistoryNavigator() {
+                        @Override
+                        public void openHistoryForCategory(burp.model.VulnCatalog rule) {
+                            historyPanel.filterByCategory(rule);
+                            tabs.setSelectedComponent(historyPanel);
+                        }
+
+                        @Override
+                        public void openHistoryForRisk(String risk) {
+                            historyPanel.filterByRisk(risk);
+                            tabs.setSelectedComponent(historyPanel);
+                        }
+
+                        @Override
+                        public void openHistoryForHost(String host) {
+                            historyPanel.filterByHost(host);
+                            tabs.setSelectedComponent(historyPanel);
+                        }
+                    }
+            );
+            this.dashboardPanel = dash;
+            AiHttpClient.HealthInfo initialHealth = this.latestHealth;
+            if (initialHealth != null) {
+                dash.updateServerHealth(initialHealth);
+            }
+
+            SettingsPanel settingsPanel = new SettingsPanel(
+                    api,
+                    config,
+                    httpClient,
+                    queueManager,
+                    analysisCache,
+                    connectionTestExecutor,
+                    () -> {
+                        findingStore.configurePersistence(config.isPersistFindingsEnabled(), projectFindingsPath);
+                        int reEvaluated = findingStore.reEvaluateThreshold(config.getMinConfidenceThreshold());
+                        dash.refreshMetrics();
+                        logInfo("Konfigurasi diperbarui: " + config.getServerUrl()
+                                + " | mode=" + config.getMode()
+                                + " | model=" + config.getModel()
+                                + " | minConf=" + config.getMinConfidenceThreshold() + "%"
+                                + (reEvaluated > 0 ? " (" + reEvaluated + " history re-evaluated)" : "")
+                                + " | cache=" + config.isCacheEnabled()
+                                + " | persist=" + config.isPersistFindingsEnabled()
+                                + " | passiveScanner=" + config.isPassiveScannerEnabled()
+                                + " | autoScan=" + config.isAutoScanEnabled());
+                    },
+                    () -> {
+                        if (passiveIssueDeduplicator != null) {
+                            passiveIssueDeduplicator.clear();
+                        }
+                        if (sessionAuthDetector != null) {
+                            sessionAuthDetector.clear();
+                        }
+                        dash.refreshMetrics();
                     }
             );
 

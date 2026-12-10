@@ -6,7 +6,9 @@ import burp.core.AnalysisCache;
 import burp.core.ApiSurfaceExtractor;
 import burp.core.DashboardMetrics;
 import burp.core.RequestQueueManager;
+import burp.model.FindingRecord;
 import burp.model.FindingStore;
+import burp.model.VulnCatalog;
 
 import javax.swing.*;
 import javax.swing.border.CompoundBorder;
@@ -14,18 +16,29 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.TitledBorder;
 import javax.swing.table.AbstractTableModel;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 
 /**
- * Observability Dashboard Tab (Feature #14 — BurpAI Pro v2.1.1).
+ * Interactive Observability Dashboard Tab (Feature #14 — BurpAI Pro v2.1.1).
  *
  * <p>Displays live KPI cards, server circuit-breaker & daily token budget health,
- * Top Affected Hosts table, and custom Java2D charts that sample {@link UIManager}
- * colors dynamically inside {@code paintComponent} (§4 #14 v2.1.1) so they stay legible
- * on both Burp Dark Theme and Burp Light Theme.</p>
+ * clickable Top Affected Hosts table, and interactive custom Java2D charts that sample
+ * {@link UIManager} colors dynamically inside {@code paintComponent} (§4 #14 v2.1.1).
+ * Clicking any Severity bar, VulnCatalog category bar, or Host row opens an instant
+ * drill-down inspector with direct jump-to-History filtering.</p>
  */
 public final class DashboardPanel extends JPanel {
+
+    public interface HistoryNavigator {
+        void openHistoryForCategory(VulnCatalog rule);
+        void openHistoryForRisk(String risk);
+        void openHistoryForHost(String host);
+    }
+
     private final BurpAiConfig config;
     private final FindingStore findingStore;
     private final AnalysisCache<AiHttpClient.AiResult> analysisCache;
@@ -33,6 +46,7 @@ public final class DashboardPanel extends JPanel {
     private final ApiSurfaceExtractor apiSurfaceExtractor;
     private final AiHttpClient httpClient;
     private final ExecutorService executor;
+    private final HistoryNavigator historyNavigator;
 
     private final KpiCard scannedCard;
     private final KpiCard findingsCard;
@@ -57,7 +71,8 @@ public final class DashboardPanel extends JPanel {
             RequestQueueManager queueManager,
             ApiSurfaceExtractor apiSurfaceExtractor,
             AiHttpClient httpClient,
-            ExecutorService executor
+            ExecutorService executor,
+            HistoryNavigator historyNavigator
     ) {
         this.config = config;
         this.findingStore = findingStore;
@@ -66,6 +81,7 @@ public final class DashboardPanel extends JPanel {
         this.apiSurfaceExtractor = apiSurfaceExtractor;
         this.httpClient = httpClient;
         this.executor = executor;
+        this.historyNavigator = historyNavigator;
 
         setLayout(new BorderLayout(10, 10));
         setBorder(new EmptyBorder(12, 14, 12, 14));
@@ -107,25 +123,41 @@ public final class DashboardPanel extends JPanel {
         kpiGrid.add(surfaceCard);
         kpiGrid.add(serverHealthCard);
 
-        // Charts Row (Side-by-side Java2D theme-adaptive horizontal bar charts)
-        severityChart = new SeverityChartPanel();
-        severityChart.setBorder(new TitledBorder("Severity Distribution (Adaptive Dark/Light Chart)"));
+        // Charts Row (Interactive clickable Java2D theme-adaptive horizontal bar charts)
+        severityChart = new SeverityChartPanel(this::onSeverityClicked);
+        severityChart.setBorder(new TitledBorder("Severity Distribution (Klik bar untuk detail)"));
         severityChart.setPreferredSize(new Dimension(380, 230));
 
-        categoryChart = new CategoryChartPanel();
-        categoryChart.setBorder(new TitledBorder("Top Vulnerability Categories (VulnCatalog CWE/OWASP)"));
+        categoryChart = new CategoryChartPanel(this::onCategoryClicked);
+        categoryChart.setBorder(new TitledBorder("Top Vulnerability Categories — VulnCatalog CWE/OWASP (Klik bar untuk detail)"));
         categoryChart.setPreferredSize(new Dimension(440, 230));
 
         JPanel chartsRow = new JPanel(new GridLayout(1, 2, 10, 10));
         chartsRow.add(severityChart);
         chartsRow.add(categoryChart);
 
-        // Bottom: Top Affected Hosts Table
+        // Bottom: Clickable Top Affected Hosts Table
         hostTableModel = new HostTableModel();
         JTable hostTable = new JTable(hostTableModel);
         hostTable.setFillsViewportHeight(true);
+        hostTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        hostTable.setToolTipText("Klik ganda baris host untuk melihat daftar temuan pada host tersebut");
+        hostTable.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    int row = hostTable.getSelectedRow();
+                    if (row >= 0) {
+                        DashboardMetrics.HostCount hc = hostTableModel.getRowAt(row);
+                        if (hc != null) {
+                            onHostClicked(hc.host());
+                        }
+                    }
+                }
+            }
+        });
         JScrollPane hostScroll = new JScrollPane(hostTable);
-        hostScroll.setBorder(new TitledBorder("Top Affected Hosts"));
+        hostScroll.setBorder(new TitledBorder("Top Affected Hosts (Klik ganda untuk detail temuan)"));
         hostScroll.setPreferredSize(new Dimension(800, 145));
 
         JPanel centerStack = new JPanel(new BorderLayout(10, 10));
@@ -148,6 +180,151 @@ public final class DashboardPanel extends JPanel {
         apiSurfaceExtractor.addChangeListener(scheduleRefresh);
 
         refreshMetrics();
+    }
+
+    private void onCategoryClicked(DashboardMetrics.CategoryCount cat) {
+        if (cat == null) {
+            return;
+        }
+        VulnCatalog rule = cat.rule();
+        List<FindingRecord> matched = DashboardMetrics.filterByCategory(findingStore.snapshot(), rule);
+        String title = rule.ruleId() + " (" + rule.cweId() + ") — " + matched.size() + " Temuan";
+        String subtitle = rule.shortDescription() + " | " + rule.owaspRef() + " | Ref: " + rule.helpUri();
+        Runnable jump = historyNavigator != null ? () -> historyNavigator.openHistoryForCategory(rule) : null;
+        showDrillDownDialog(title, subtitle, matched, jump);
+    }
+
+    private void onSeverityClicked(String riskBucket) {
+        if (riskBucket == null || riskBucket.isBlank()) {
+            return;
+        }
+        List<FindingRecord> matched = DashboardMetrics.filterByRisk(findingStore.snapshot(), riskBucket);
+        String title = "Severity: " + riskBucket + " — " + matched.size() + " Item";
+        String subtitle = "Daftar seluruh hasil analisis dengan tingkat risiko " + riskBucket + ".";
+        Runnable jump = historyNavigator != null ? () -> historyNavigator.openHistoryForRisk(riskBucket) : null;
+        showDrillDownDialog(title, subtitle, matched, jump);
+    }
+
+    private void onHostClicked(String host) {
+        if (host == null || host.isBlank()) {
+            return;
+        }
+        List<FindingRecord> matched = DashboardMetrics.filterByHost(findingStore.snapshot(), host);
+        String title = "Host: " + host + " — " + matched.size() + " Temuan";
+        String subtitle = "Daftar temuan non-CLEAN yang terdeteksi pada host " + host + ".";
+        Runnable jump = historyNavigator != null ? () -> historyNavigator.openHistoryForHost(host) : null;
+        showDrillDownDialog(title, subtitle, matched, jump);
+    }
+
+    private void showDrillDownDialog(
+            String title,
+            String subtitle,
+            List<FindingRecord> records,
+            Runnable onOpenInHistory
+    ) {
+        if (records == null || records.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Tidak ada temuan untuk kategori ini saat ini.",
+                    title,
+                    JOptionPane.INFORMATION_MESSAGE
+            );
+            return;
+        }
+
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        JDialog dialog = new JDialog(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
+        dialog.setLayout(new BorderLayout(10, 10));
+        ((JComponent) dialog.getContentPane()).setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        JPanel head = new JPanel(new GridLayout(0, 1, 2, 2));
+        JLabel titleLbl = new JLabel(title);
+        titleLbl.setFont(titleLbl.getFont().deriveFont(Font.BOLD, 15f));
+        JLabel subLbl = new JLabel(subtitle);
+        head.add(titleLbl);
+        head.add(subLbl);
+        dialog.add(head, BorderLayout.NORTH);
+
+        DrillDownTableModel model = new DrillDownTableModel(records);
+        JTable tbl = new JTable(model);
+        tbl.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        tbl.setAutoCreateRowSorter(true);
+        int[] widths = {72, 62, 280, 74, 54, 240, 82};
+        for (int i = 0; i < widths.length; i++) {
+            tbl.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+
+        JTextArea detailArea = new JTextArea();
+        detailArea.setEditable(false);
+        detailArea.setLineWrap(true);
+        detailArea.setWrapStyleWord(true);
+        detailArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+
+        Runnable renderRow = () -> {
+            int vr = tbl.getSelectedRow();
+            if (vr < 0) {
+                return;
+            }
+            int mr = tbl.convertRowIndexToModel(vr);
+            FindingRecord r = model.getAt(mr);
+            if (r == null) {
+                return;
+            }
+            VulnCatalog rule = VulnCatalog.classify(r.vuln(), r.evidence());
+            String confStr = r.confidence() >= 0 ? r.confidence() + "%" : "N/A";
+            StringBuilder sb = new StringBuilder(512);
+            sb.append("Target       : ").append(r.method()).append(' ').append(r.url()).append('\n')
+                    .append("Catalog      : ").append(rule.ruleId()).append(" (").append(rule.cweId())
+                    .append(" / ").append(rule.owaspRef()).append(")\n")
+                    .append("Risk / Conf  : ").append(r.risk()).append(" | Confidence: ").append(confStr)
+                    .append(" | Provider: ").append(r.provider()).append(" / ").append(r.model()).append('\n')
+                    .append("Vulnerability: ").append(r.vuln()).append("\n\n")
+                    .append("=== BUKTI / EVIDENCE ===\n")
+                    .append(r.evidence().isBlank() ? "-" : r.evidence()).append("\n\n")
+                    .append("=== REKOMENDASI PERBAIKAN (FIX) ===\n")
+                    .append(r.remediation().isBlank() ? "-" : r.remediation()).append("\n\n")
+                    .append("=== VERIFIKASI AMAN ===\n")
+                    .append(r.verification().isBlank() ? "-" : r.verification());
+            detailArea.setText(sb.toString());
+            detailArea.setCaretPosition(0);
+        };
+
+        tbl.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                renderRow.run();
+            }
+        });
+        if (tbl.getRowCount() > 0) {
+            tbl.setRowSelectionInterval(0, 0);
+            renderRow.run();
+        }
+
+        JSplitPane split = new JSplitPane(
+                JSplitPane.VERTICAL_SPLIT,
+                new JScrollPane(tbl),
+                new JScrollPane(detailArea)
+        );
+        split.setResizeWeight(0.42);
+        split.setDividerLocation(190);
+        dialog.add(split, BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        if (onOpenInHistory != null) {
+            JButton openHistoryBtn = new JButton("Buka di Tab History (Terfilter)");
+            openHistoryBtn.addActionListener(e -> {
+                dialog.dispose();
+                onOpenInHistory.run();
+            });
+            footer.add(openHistoryBtn);
+        }
+        JButton closeBtn = new JButton("Close");
+        closeBtn.addActionListener(e -> dialog.dispose());
+        footer.add(closeBtn);
+        dialog.add(footer, BorderLayout.SOUTH);
+
+        dialog.setSize(920, 560);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
     }
 
     public void updateServerHealth(AiHttpClient.HealthInfo health) {
@@ -277,14 +454,77 @@ public final class DashboardPanel extends JPanel {
         }
     }
 
-    // ---------- Theme-Adaptive Java2D Severity Bar Chart (§4 #14 v2.1.1) ----------
+    // ---------- Interactive Theme-Adaptive Java2D Severity Bar Chart (§4 #14 v2.1.1) ----------
 
     private static final class SeverityChartPanel extends JPanel {
+        private static final String[] LABELS = {"Critical", "High", "Medium", "Low", "Info", "CLEAN"};
         private DashboardMetrics.SeverityBreakdown data = new DashboardMetrics.SeverityBreakdown(0, 0, 0, 0, 0, 0);
+        private int hoveredRow = -1;
+        private int lastStartY = 0;
+        private int lastRowH = 24;
+
+        SeverityChartPanel(Consumer<String> onRowClicked) {
+            MouseAdapter adapter = new MouseAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    int idx = hitTestRow(e.getY());
+                    int count = idx >= 0 ? countForRow(idx) : 0;
+                    int nextHover = count > 0 ? idx : -1;
+                    if (nextHover != hoveredRow) {
+                        hoveredRow = nextHover;
+                        setCursor(nextHover >= 0 ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
+                        setToolTipText(nextHover >= 0
+                                ? "Klik untuk melihat " + count + " item severity " + LABELS[nextHover]
+                                : null);
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    if (hoveredRow != -1) {
+                        hoveredRow = -1;
+                        setCursor(Cursor.getDefaultCursor());
+                        setToolTipText(null);
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    int idx = hitTestRow(e.getY());
+                    if (idx >= 0 && countForRow(idx) > 0 && onRowClicked != null) {
+                        onRowClicked.accept(LABELS[idx]);
+                    }
+                }
+            };
+            addMouseListener(adapter);
+            addMouseMotionListener(adapter);
+        }
 
         void setBreakdown(DashboardMetrics.SeverityBreakdown breakdown) {
             this.data = breakdown == null ? new DashboardMetrics.SeverityBreakdown(0, 0, 0, 0, 0, 0) : breakdown;
             repaint();
+        }
+
+        private int countForRow(int idx) {
+            return switch (idx) {
+                case 0 -> data.critical();
+                case 1 -> data.high();
+                case 2 -> data.medium();
+                case 3 -> data.low();
+                case 4 -> data.info();
+                case 5 -> data.clean();
+                default -> 0;
+            };
+        }
+
+        private int hitTestRow(int mouseY) {
+            if (mouseY < lastStartY || lastRowH <= 0) {
+                return -1;
+            }
+            int idx = (mouseY - lastStartY) / lastRowH;
+            return (idx >= 0 && idx < LABELS.length) ? idx : -1;
         }
 
         @Override
@@ -299,8 +539,8 @@ public final class DashboardPanel extends JPanel {
                 Color fg = resolveThemeColor("Label.foreground", Color.DARK_GRAY);
                 boolean dark = DashboardMetrics.isDarkBackground(bg.getRed(), bg.getGreen(), bg.getBlue());
                 Color trackColor = dark ? new Color(62, 66, 74) : new Color(228, 232, 238);
+                Color hoverBg = dark ? new Color(255, 255, 255, 22) : new Color(0, 0, 0, 14);
 
-                String[] labels = {"Critical", "High", "Medium", "Low", "Info", "CLEAN"};
                 int[] counts = {data.critical(), data.high(), data.medium(), data.low(), data.info(), data.clean()};
                 Color[] barColors = dark
                         ? new Color[]{
@@ -317,8 +557,11 @@ public final class DashboardPanel extends JPanel {
                 int y = ins.top + 14;
                 int availW = Math.max(120, getWidth() - ins.left - ins.right - 24);
                 int availH = Math.max(120, getHeight() - ins.top - ins.bottom - 20);
-                int rowH = Math.max(22, availH / labels.length);
+                int rowH = Math.max(22, availH / LABELS.length);
                 int barH = Math.max(12, rowH - 10);
+                this.lastStartY = y;
+                this.lastRowH = rowH;
+
                 int labelW = 68;
                 int countW = 72;
                 int barMaxW = Math.max(40, availW - labelW - countW - 12);
@@ -328,12 +571,16 @@ public final class DashboardPanel extends JPanel {
                 g2.setFont(getFont().deriveFont(Font.BOLD, 12f));
                 FontMetrics fm = g2.getFontMetrics();
 
-                for (int i = 0; i < labels.length; i++) {
+                for (int i = 0; i < LABELS.length; i++) {
                     int rowY = y + i * rowH;
+                    if (i == hoveredRow && counts[i] > 0) {
+                        g2.setColor(hoverBg);
+                        g2.fillRoundRect(x - 6, rowY - 3, availW + 12, barH + 6, 8, 8);
+                    }
                     int textY = rowY + ((barH + fm.getAscent() - fm.getDescent()) / 2);
 
                     g2.setColor(fg);
-                    g2.drawString(labels[i], x, textY);
+                    g2.drawString(LABELS[i], x, textY);
 
                     int barX = x + labelW;
                     g2.setColor(trackColor);
@@ -341,7 +588,7 @@ public final class DashboardPanel extends JPanel {
 
                     if (counts[i] > 0) {
                         int fillW = Math.max(6, (int) Math.round((counts[i] / (double) maxVal) * barMaxW));
-                        g2.setColor(barColors[i]);
+                        g2.setColor(i == hoveredRow ? barColors[i].brighter() : barColors[i]);
                         g2.fillRoundRect(barX, rowY, fillW, barH, 6, 6);
                     }
 
@@ -355,14 +602,69 @@ public final class DashboardPanel extends JPanel {
         }
     }
 
-    // ---------- Theme-Adaptive Java2D Top Categories Chart (§4 #14 v2.1.1) ----------
+    // ---------- Interactive Theme-Adaptive Java2D Top Categories Chart (§4 #14 v2.1.1) ----------
 
     private static final class CategoryChartPanel extends JPanel {
         private List<DashboardMetrics.CategoryCount> categories = List.of();
+        private int hoveredRow = -1;
+        private int lastStartY = 0;
+        private int lastRowH = 28;
+
+        CategoryChartPanel(Consumer<DashboardMetrics.CategoryCount> onCategoryClicked) {
+            MouseAdapter adapter = new MouseAdapter() {
+                @Override
+                public void mouseMoved(MouseEvent e) {
+                    int idx = hitTestRow(e.getY());
+                    if (idx != hoveredRow) {
+                        hoveredRow = idx;
+                        if (idx >= 0) {
+                            DashboardMetrics.CategoryCount c = categories.get(idx);
+                            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                            setToolTipText("Klik untuk lihat " + c.count() + " temuan "
+                                    + c.rule().ruleId() + " (" + c.rule().cweId() + ") — " + c.rule().shortDescription());
+                        } else {
+                            setCursor(Cursor.getDefaultCursor());
+                            setToolTipText(null);
+                        }
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    if (hoveredRow != -1) {
+                        hoveredRow = -1;
+                        setCursor(Cursor.getDefaultCursor());
+                        setToolTipText(null);
+                        repaint();
+                    }
+                }
+
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    int idx = hitTestRow(e.getY());
+                    if (idx >= 0 && onCategoryClicked != null) {
+                        onCategoryClicked.accept(categories.get(idx));
+                    }
+                }
+            };
+            addMouseListener(adapter);
+            addMouseMotionListener(adapter);
+        }
 
         void setCategories(List<DashboardMetrics.CategoryCount> categories) {
             this.categories = categories == null ? List.of() : categories;
+            this.hoveredRow = -1;
             repaint();
+        }
+
+        private int hitTestRow(int mouseY) {
+            if (categories.isEmpty() || mouseY < lastStartY || lastRowH <= 0) {
+                return -1;
+            }
+            int rows = Math.min(categories.size(), DashboardMetrics.MAX_TOP_CATEGORIES);
+            int idx = (mouseY - lastStartY) / lastRowH;
+            return (idx >= 0 && idx < rows) ? idx : -1;
         }
 
         @Override
@@ -378,6 +680,8 @@ public final class DashboardPanel extends JPanel {
                 boolean dark = DashboardMetrics.isDarkBackground(bg.getRed(), bg.getGreen(), bg.getBlue());
                 Color trackColor = dark ? new Color(62, 66, 74) : new Color(228, 232, 238);
                 Color barColor = dark ? new Color(129, 140, 248) : new Color(79, 70, 229);
+                Color barHover = dark ? new Color(165, 180, 252) : new Color(99, 102, 241);
+                Color hoverBg = dark ? new Color(255, 255, 255, 22) : new Color(0, 0, 0, 14);
 
                 Insets ins = getInsets();
                 if (categories.isEmpty()) {
@@ -394,6 +698,9 @@ public final class DashboardPanel extends JPanel {
                 int rows = Math.min(categories.size(), DashboardMetrics.MAX_TOP_CATEGORIES);
                 int rowH = Math.max(22, Math.min(34, availH / Math.max(1, rows)));
                 int barH = Math.max(12, rowH - 10);
+                this.lastStartY = y;
+                this.lastRowH = rowH;
+
                 int labelW = Math.min(195, availW / 2);
                 int countW = 36;
                 int barMaxW = Math.max(40, availW - labelW - countW - 12);
@@ -405,6 +712,10 @@ public final class DashboardPanel extends JPanel {
                 for (int i = 0; i < rows; i++) {
                     DashboardMetrics.CategoryCount item = categories.get(i);
                     int rowY = y + i * rowH;
+                    if (i == hoveredRow) {
+                        g2.setColor(hoverBg);
+                        g2.fillRoundRect(x - 6, rowY - 3, availW + 12, barH + 6, 8, 8);
+                    }
                     int textY = rowY + ((barH + fm.getAscent() - fm.getDescent()) / 2);
 
                     String label = item.rule().ruleId() + " (" + item.rule().cweId() + ")";
@@ -412,6 +723,7 @@ public final class DashboardPanel extends JPanel {
                         label = item.rule().ruleId();
                     }
                     g2.setColor(fg);
+                    g2.setFont(getFont().deriveFont(i == hoveredRow ? Font.BOLD : Font.PLAIN, 11.5f));
                     g2.drawString(label, x, textY);
 
                     int barX = x + labelW;
@@ -419,7 +731,7 @@ public final class DashboardPanel extends JPanel {
                     g2.fillRoundRect(barX, rowY, barMaxW, barH, 6, 6);
 
                     int fillW = Math.max(6, (int) Math.round((item.count() / (double) maxCount) * barMaxW));
-                    g2.setColor(barColor);
+                    g2.setColor(i == hoveredRow ? barHover : barColor);
                     g2.fillRoundRect(barX, rowY, fillW, barH, 6, 6);
 
                     g2.setColor(fg);
@@ -436,7 +748,7 @@ public final class DashboardPanel extends JPanel {
         return c != null ? c : fallback;
     }
 
-    // ---------- Top Affected Hosts Table ----------
+    // ---------- Table Models ----------
 
     private static final class HostTableModel extends AbstractTableModel {
         private static final String[] COLS = {"Host", "Non-CLEAN Findings", "Critical / High"};
@@ -445,6 +757,10 @@ public final class DashboardPanel extends JPanel {
         void setRows(List<DashboardMetrics.HostCount> newRows) {
             this.rows = newRows == null ? List.of() : newRows;
             fireTableDataChanged();
+        }
+
+        DashboardMetrics.HostCount getRowAt(int idx) {
+            return (idx >= 0 && idx < rows.size()) ? rows.get(idx) : null;
         }
 
         @Override public int getRowCount() { return rows.size(); }
@@ -458,6 +774,38 @@ public final class DashboardPanel extends JPanel {
                 case 0 -> r.host();
                 case 1 -> r.findingsCount();
                 case 2 -> r.highCriticalCount();
+                default -> "";
+            };
+        }
+    }
+
+    private static final class DrillDownTableModel extends AbstractTableModel {
+        private static final String[] COLS = {"Waktu", "Method", "URL", "Risk", "Conf", "Vulnerability", "Status"};
+        private final List<FindingRecord> rows;
+
+        DrillDownTableModel(List<FindingRecord> rows) {
+            this.rows = rows == null ? List.of() : rows;
+        }
+
+        FindingRecord getAt(int idx) {
+            return (idx >= 0 && idx < rows.size()) ? rows.get(idx) : null;
+        }
+
+        @Override public int getRowCount() { return rows.size(); }
+        @Override public int getColumnCount() { return COLS.length; }
+        @Override public String getColumnName(int column) { return COLS[column]; }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            FindingRecord r = rows.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> r.formattedTime();
+                case 1 -> r.method();
+                case 2 -> r.url();
+                case 3 -> r.risk();
+                case 4 -> r.confidence() >= 0 ? r.confidence() + "%" : "-";
+                case 5 -> r.vuln();
+                case 6 -> r.status().displayName();
                 default -> "";
             };
         }

@@ -150,13 +150,38 @@ public enum VulnCatalog {
 
     /**
      * Classifies free-form AI vulnerability name & evidence into a stable catalog rule.
+     * Matches the primary {@code vulnName} first so secondary risk mentions inside {@code evidence}
+     * (e.g. "missing HttpOnly increases XSS exposure") do not misclassify cookie findings as XSS.
      */
     public static VulnCatalog classify(String vulnName, String evidence) {
-        String text = ((vulnName == null ? "" : vulnName) + " " + (evidence == null ? "" : evidence))
-                .toLowerCase(Locale.ROOT);
+        VulnCatalog byTitle = classifySingle(vulnName);
+        if (byTitle != null) {
+            return byTitle;
+        }
+        VulnCatalog byEvidence = classifySingle(evidence);
+        return byEvidence != null ? byEvidence : GENERIC_PASSIVE_FINDING;
+    }
+
+    private static VulnCatalog classifySingle(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String text = raw.toLowerCase(Locale.ROOT);
 
         if (text.contains("idor") || text.contains("bola") || text.contains("object level authorization")) {
             return IDOR;
+        }
+        if (text.contains("cookie") || text.contains("httponly") || text.contains("samesite")) {
+            return WEAK_COOKIE_FLAGS;
+        }
+        if (text.contains("hsts") || text.contains("strict-transport-security")) {
+            return MISSING_HSTS;
+        }
+        if (text.contains("csp") || text.contains("content-security-policy")) {
+            return MISSING_CSP;
+        }
+        if (text.contains("cors") || text.contains("access-control-allow-origin")) {
+            return CORS_MISCONFIG;
         }
         if (text.contains("xss") || text.contains("cross-site scripting") || text.contains("script injection")) {
             return XSS;
@@ -173,20 +198,8 @@ public enum VulnCatalog {
         if (text.contains("open redirect") || text.contains("unvalidated redirect")) {
             return OPEN_REDIRECT;
         }
-        if (text.contains("hsts") || text.contains("strict-transport-security")) {
-            return MISSING_HSTS;
-        }
-        if (text.contains("csp") || text.contains("content-security-policy")) {
-            return MISSING_CSP;
-        }
-        if (text.contains("cookie") || text.contains("httponly") || text.contains("samesite")) {
-            return WEAK_COOKIE_FLAGS;
-        }
         if (text.contains("csrf") || text.contains("cross-site request forgery")) {
             return CSRF;
-        }
-        if (text.contains("cors") || text.contains("access-control-allow-origin")) {
-            return CORS_MISCONFIG;
         }
         if (text.contains("session") || text.contains("jwt") || text.contains("auth") || text.contains("401")) {
             return SESSION_EXPIRY;
@@ -197,6 +210,6 @@ public enum VulnCatalog {
         if (text.contains("sensitive") || text.contains("exposure") || text.contains("leak") || text.contains("disclosure")) {
             return SENSITIVE_DATA_EXPOSURE;
         }
-        return GENERIC_PASSIVE_FINDING;
+        return null;
     }
 }

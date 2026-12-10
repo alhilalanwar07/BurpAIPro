@@ -4,6 +4,7 @@ import burp.core.HeaderSecurityComparator;
 import burp.core.RepeaterRequestPreparer;
 import burp.model.FindingRecord;
 import burp.model.FindingStore;
+import burp.model.VulnCatalog;
 import burp.report.ReportExporter;
 import burp.scanner.SafeRemediationChecker;
 
@@ -64,6 +65,7 @@ public final class HistoryPanel extends JPanel {
 
     private final JTextField searchField;
     private final JComboBox<String> riskFilterCombo;
+    private final JComboBox<String> categoryFilterCombo;
     private final JComboBox<String> statusFilterCombo;
     private final JCheckBox hideCleanCheck;
     private final JLabel countLabel;
@@ -104,6 +106,15 @@ public final class HistoryPanel extends JPanel {
         topBar.add(new JLabel("Risk:"));
         riskFilterCombo = new JComboBox<>(new String[]{"All", "Critical", "High", "Medium", "Low", "Info", "CLEAN"});
         topBar.add(riskFilterCombo);
+
+        topBar.add(new JLabel("Category:"));
+        List<String> catOptions = new ArrayList<>();
+        catOptions.add("All");
+        for (VulnCatalog c : VulnCatalog.values()) {
+            catOptions.add(c.ruleId());
+        }
+        categoryFilterCombo = new JComboBox<>(catOptions.toArray(new String[0]));
+        topBar.add(categoryFilterCombo);
 
         topBar.add(new JLabel("Status:"));
         statusFilterCombo = new JComboBox<>(new String[]{"All", "New", "Reviewed", "False Positive", "Fixed"});
@@ -196,6 +207,7 @@ public final class HistoryPanel extends JPanel {
         };
         searchField.getDocument().addDocumentListener(searchListener);
         riskFilterCombo.addActionListener(e -> applyFilters());
+        categoryFilterCombo.addActionListener(e -> applyFilters());
         statusFilterCombo.addActionListener(e -> applyFilters());
         hideCleanCheck.addActionListener(e -> applyFilters());
 
@@ -339,9 +351,47 @@ public final class HistoryPanel extends JPanel {
         renderSelectedDetail();
     }
 
+    public void filterByCategory(VulnCatalog rule) {
+        searchField.setText("");
+        riskFilterCombo.setSelectedItem("All");
+        statusFilterCombo.setSelectedItem("All");
+        hideCleanCheck.setSelected(true);
+        categoryFilterCombo.setSelectedItem(rule == null ? "All" : rule.ruleId());
+        applyFilters();
+        selectFirstVisibleRow();
+    }
+
+    public void filterByRisk(String risk) {
+        searchField.setText("");
+        categoryFilterCombo.setSelectedItem("All");
+        statusFilterCombo.setSelectedItem("All");
+        hideCleanCheck.setSelected(false);
+        riskFilterCombo.setSelectedItem(risk == null ? "All" : risk);
+        applyFilters();
+        selectFirstVisibleRow();
+    }
+
+    public void filterByHost(String host) {
+        categoryFilterCombo.setSelectedItem("All");
+        riskFilterCombo.setSelectedItem("All");
+        statusFilterCombo.setSelectedItem("All");
+        hideCleanCheck.setSelected(true);
+        searchField.setText(host == null ? "" : host);
+        applyFilters();
+        selectFirstVisibleRow();
+    }
+
+    private void selectFirstVisibleRow() {
+        if (table.getRowCount() > 0) {
+            table.setRowSelectionInterval(0, 0);
+        }
+        renderSelectedDetail();
+    }
+
     private void applyFilters() {
         String query = searchField.getText() == null ? "" : searchField.getText().trim().toLowerCase(Locale.ROOT);
         String riskFilter = String.valueOf(riskFilterCombo.getSelectedItem());
+        String categoryFilter = String.valueOf(categoryFilterCombo.getSelectedItem());
         String statusFilter = String.valueOf(statusFilterCombo.getSelectedItem());
         boolean hideClean = hideCleanCheck.isSelected();
 
@@ -357,6 +407,15 @@ public final class HistoryPanel extends JPanel {
                 }
                 if (!"All".equals(riskFilter) && !r.risk().equalsIgnoreCase(riskFilter)) {
                     return false;
+                }
+                if (!"All".equals(categoryFilter)) {
+                    if (r.isClean()) {
+                        return false;
+                    }
+                    VulnCatalog classified = VulnCatalog.classify(r.vuln(), r.evidence());
+                    if (!classified.ruleId().equalsIgnoreCase(categoryFilter)) {
+                        return false;
+                    }
                 }
                 if (!"All".equals(statusFilter) && !r.status().displayName().equalsIgnoreCase(statusFilter)) {
                     return false;

@@ -197,4 +197,58 @@ public final class DashboardMetrics {
         double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
         return luminance < 128.0;
     }
+
+    /**
+     * Filters non-CLEAN findings matching a specific {@link VulnCatalog} rule for Dashboard drill-down.
+     */
+    public static List<FindingRecord> filterByCategory(List<FindingRecord> records, VulnCatalog rule) {
+        if (records == null || rule == null) {
+            return List.of();
+        }
+        List<FindingRecord> matched = new ArrayList<>();
+        for (FindingRecord r : records) {
+            if (r != null && !r.isClean() && VulnCatalog.classify(r.vuln(), r.evidence()) == rule) {
+                matched.add(r);
+            }
+        }
+        return List.copyOf(matched);
+    }
+
+    /**
+     * Filters findings matching a specific risk bucket (Critical/High/Medium/Low/Info/CLEAN).
+     */
+    public static List<FindingRecord> filterByRisk(List<FindingRecord> records, String risk) {
+        if (records == null || risk == null || risk.isBlank()) {
+            return List.of();
+        }
+        String target = risk.trim();
+        List<FindingRecord> matched = new ArrayList<>();
+        for (FindingRecord r : records) {
+            if (r != null && r.risk() != null && r.risk().equalsIgnoreCase(target)) {
+                matched.add(r);
+            }
+        }
+        return List.copyOf(matched);
+    }
+
+    /**
+     * Filters non-CLEAN findings matching a specific host for Dashboard host drill-down.
+     */
+    public static List<FindingRecord> filterByHost(List<FindingRecord> records, String host) {
+        if (records == null || host == null || host.isBlank()) {
+            return List.of();
+        }
+        String target = host.trim().toLowerCase(Locale.ROOT);
+        List<FindingRecord> matched = new ArrayList<>();
+        for (FindingRecord r : records) {
+            if (r == null || r.isClean()) {
+                continue;
+            }
+            String h = (r.host() == null || r.host().isBlank()) ? "(unknown)" : r.host().trim().toLowerCase(Locale.ROOT);
+            if (h.equals(target)) {
+                matched.add(r);
+            }
+        }
+        return List.copyOf(matched);
+    }
 }
